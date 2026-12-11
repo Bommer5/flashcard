@@ -1,5 +1,5 @@
 // Service worker : l'app fonctionne hors ligne. Changer VERSION à chaque mise en ligne.
-const VERSION = 'carnet-v4';
+const VERSION = 'carnet-v5';
 const FILES = [
   './',
   'index.html',

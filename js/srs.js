@@ -50,7 +50,8 @@ export function newCard(term, def, extra = {}) {
     due: 0,
     fsrs: null, // état FSRS (stabilité, difficulté...), créé au premier passage
     failing: false, // dans la liste des ratés
-    recover: 0, // sessions réussies depuis le dernier raté
+    recover: 0, // jours différents réussis du premier coup depuis le dernier raté
+    recoverDay: 0, // jour de la dernière réussite comptée
     seen: 0,
     right: 0,
     wrong: 0,
@@ -143,11 +144,16 @@ export function applyResult(card, rating, now = Date.now(), retention = 0.9) {
     card.lapses += card.seen ? 1 : 0;
     card.failing = true;
     card.recover = 0;
+    card.recoverDay = 0;
   } else {
     due = Math.max(due, today + DAY);
-    if (card.failing && ++card.recover >= RECOVERY_SESSIONS) {
-      card.failing = false;
-      card.recover = 0;
+    // Une seule réussite comptée par jour : il faut s'en souvenir sur plusieurs jours.
+    if (card.failing && card.recoverDay !== today) {
+      card.recoverDay = today;
+      if (++card.recover >= RECOVERY_SESSIONS) {
+        card.failing = false;
+        card.recover = 0;
+      }
     }
   }
   card.fsrs = {

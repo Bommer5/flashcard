@@ -266,7 +266,7 @@ function deckView(id) {
   <div class="tabs" role="tablist">
     ${tab('all', 'Tous')}${tab('failing', 'Ratés')}${tab('learned', 'Réussis')}${tab('new', 'Nouveaux')}
   </div>
-  ${deckTab === 'failing' && shown.length ? `<p class="hint">Un mot quitte les ratés quand tu le réussis du premier coup ${RECOVERY_SESSIONS} sessions de suite.</p>` : ''}
+  ${deckTab === 'failing' && shown.length ? `<p class="hint">Un mot quitte les ratés quand tu le réussis du premier coup ${RECOVERY_SESSIONS} jours différents, sans le rater entre-temps.</p>` : ''}
   <ul class="words">
     ${
       shown.length
@@ -649,7 +649,7 @@ function settingsView() {
   <h2 class="h2">Comment ça marche</h2>
   <ol class="explain">
     <li><b>Pendant une session</b>, un mot réussi du premier coup est terminé. Un mot raté revient trois cartes plus loin, puis encore plus loin : il faut le réussir deux fois pour qu’il sorte.</li>
-    <li><b>Les ratés</b> vont dans leur propre liste, que tu peux réviser à part. Ils en sortent quand tu les réussis du premier coup ${RECOVERY_SESSIONS} sessions de suite.</li>
+    <li><b>Les ratés</b> vont dans leur propre liste, que tu peux réviser à part. Ils en sortent quand tu les réussis du premier coup ${RECOVERY_SESSIONS} jours différents, sans le rater entre-temps.</li>
     <li><b>Sur le long terme</b>, l’algorithme FSRS calcule pour chaque mot la probabilité que tu t’en souviennes, à partir de tout ton historique avec ce mot. Il le refait passer juste avant que cette probabilité descende sous ta rétention visée. Un mot facile s’espace vite (3 jours, 2 semaines, 2 mois…), un mot difficile revient plus souvent. Un raté revient dès le lendemain.</li>
     <li><b>Le pourcentage</b> affiché à côté d’un mot est sa mémoire estimée aujourd’hui. Les points montrent la solidité du souvenir ; à partir de 3 semaines de stabilité, le mot est acquis.</li>
   </ol>
