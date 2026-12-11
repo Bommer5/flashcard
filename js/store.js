@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   mode: 'flip', // 'flip' | 'write'
   direction: 'term', // 'term' (mot → traduction) | 'def' | 'mixed'
   autoSpeak: false,
+  retention: 0.9, // probabilité de souvenir visée par FSRS
 };
 
 let data = load();

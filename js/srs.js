@@ -1,18 +1,39 @@
-// Moteur d'apprentissage : répétition espacée sur le long terme (boîtes de Leitner)
-// + file de session qui fait revenir les mots ratés plusieurs fois.
+// Moteur d'apprentissage.
+// Long terme : algorithme FSRS (bibliothèque ts-fsrs). Pour chaque mot, il estime la probabilité
+// que tu t'en souviennes et le refait passer juste avant qu'elle descende sous la rétention visée (90 %).
+// Court terme : la file de session fait revenir les mots ratés plusieurs fois.
+import { fsrs, createEmptyCard, Rating, State } from './vendor/ts-fsrs.mjs';
+
+export { Rating };
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// Intervalle (en jours) avant la prochaine révision, selon la boîte du mot.
-// Boîte 0 = jamais vu. Plus un mot est réussi, plus il revient tard.
-export const INTERVALS = [0, 1, 2, 4, 7, 15, 30, 60, 120];
-export const MAX_BOX = INTERVALS.length - 1;
-export const MASTERED_BOX = 5; // à partir de 15 jours d'intervalle : mot acquis
+export const MASTERED_DAYS = 21; // mot acquis : stabilité de 3 semaines ou plus
+// Seuils de stabilité (en jours) pour les petits points de niveau.
+const LEVELS = [1, 3, 7, 14, 30, 60, 120, 240];
+export const MAX_LEVEL = LEVELS.length;
+// Anciennes boîtes de Leitner (versions précédentes), pour migrer les mots déjà étudiés.
+const LEGACY_INTERVALS = [0, 1, 2, 4, 7, 15, 30, 60, 120];
 
 // Combien de bonnes réponses il faut, dans la même session, pour qu'un mot raté sorte de la file.
 export const RECOVERY_IN_SESSION = 2;
 // Combien de sessions réussies du premier coup pour sortir de la liste des ratés.
 export const RECOVERY_SESSIONS = 2;
+
+let scheduler = null;
+let schedulerRetention = null;
+export function getScheduler(retention = 0.9) {
+  if (!scheduler || schedulerRetention !== retention) {
+    scheduler = fsrs({
+      request_retention: retention,
+      maximum_interval: 365,
+      enable_fuzz: true, // étale un peu les dates pour éviter que tout revienne le même jour
+      enable_short_term: false, // les répétitions du jour sont gérées par la file de session
+    });
+    schedulerRetention = retention;
+  }
+  return scheduler;
+}
 
 export function startOfDay(t = Date.now()) {
   const d = new Date(t);
@@ -26,8 +47,8 @@ export function newCard(term, def, extra = {}) {
     term,
     def,
     note: extra.note || '',
-    box: 0,
     due: 0,
+    fsrs: null, // état FSRS (stabilité, difficulté...), créé au premier passage
     failing: false, // dans la liste des ratés
     recover: 0, // sessions réussies depuis le dernier raté
     seen: 0,
@@ -53,8 +74,49 @@ export function isDue(card, now = Date.now()) {
   return card.seen > 0 && card.due <= now;
 }
 
+// Convertit l'état stocké (nombres) en carte ts-fsrs (dates).
+function toFsrs(card, now) {
+  const f = card.fsrs;
+  if (f) {
+    return { ...f, due: new Date(f.due), last_review: f.last_review ? new Date(f.last_review) : undefined };
+  }
+  if (card.seen) {
+    // Mot étudié avec l'ancien système de boîtes : on part de son intervalle actuel.
+    const box = Math.min(card.box || 1, LEGACY_INTERVALS.length - 1);
+    const days = Math.max(LEGACY_INTERVALS[box], 1);
+    return {
+      due: new Date(card.due || now),
+      stability: days,
+      difficulty: card.failing ? 7 : 5,
+      elapsed_days: 0,
+      scheduled_days: days,
+      reps: card.seen,
+      lapses: card.lapses || 0,
+      learning_steps: 0,
+      state: State.Review,
+      last_review: new Date(card.lastSeen || now),
+    };
+  }
+  return createEmptyCard(new Date(now));
+}
+
+export function stability(card) {
+  return card.fsrs ? card.fsrs.stability : 0;
+}
+
+export function level(card) {
+  const s = stability(card);
+  return LEVELS.filter((t) => s >= t).length;
+}
+
 export function isMastered(card) {
-  return !card.failing && card.box >= MASTERED_BOX;
+  return !card.failing && stability(card) >= MASTERED_DAYS;
+}
+
+// Probabilité estimée de se souvenir du mot maintenant (0 à 1), ou null si jamais étudié.
+export function recall(card, now = Date.now(), retention = 0.9) {
+  if (!card.fsrs) return null;
+  return getScheduler(retention).get_retrievability(toFsrs(card, now), new Date(now), false);
 }
 
 export function deckCounts(deck, now = Date.now()) {
@@ -68,30 +130,34 @@ export function deckCounts(deck, now = Date.now()) {
   return c;
 }
 
-// Applique le résultat d'un mot à la fin de son passage dans la session.
-// firstTry : réussi du premier coup. wasDue : le mot était à réviser (sinon on n'avance pas sa boîte).
-export function applyResult(card, firstTry, wasDue, now = Date.now()) {
-  card.lastSeen = now;
+// Enregistre une réponse dans FSRS.
+// rating : Rating.Again (raté), Rating.Hard (juste mais hésitant), Rating.Good (juste).
+export function applyResult(card, rating, now = Date.now(), retention = 0.9) {
+  const next = getScheduler(retention).next(toFsrs(card, now), new Date(now), rating).card;
   const today = startOfDay(now);
-  if (!firstTry) {
-    // Raté : retour en boîte 1, il revient demain et va dans les ratés.
+  // Dates arrondies au jour : un mot prévu « demain » est disponible dès minuit.
+  let due = startOfDay(next.due.getTime());
+  if (rating === Rating.Again) {
+    // Un raté revient dès demain, quoi que dise FSRS.
+    due = today + DAY;
     card.lapses += card.seen ? 1 : 0;
-    card.box = 1;
-    card.due = today + INTERVALS[1] * DAY;
     card.failing = true;
     card.recover = 0;
-  } else if (card.failing) {
-    card.recover++;
-    if (card.recover >= RECOVERY_SESSIONS) {
+  } else {
+    due = Math.max(due, today + DAY);
+    if (card.failing && ++card.recover >= RECOVERY_SESSIONS) {
       card.failing = false;
       card.recover = 0;
     }
-    card.box = Math.min(Math.max(card.box, 1) + 1, MAX_BOX);
-    card.due = today + INTERVALS[card.box] * DAY;
-  } else if (!card.seen || wasDue) {
-    card.box = Math.min(card.box + 1, MAX_BOX);
-    card.due = today + INTERVALS[card.box] * DAY;
   }
+  card.fsrs = {
+    ...next,
+    due,
+    last_review: now,
+  };
+  delete card.box;
+  card.due = due;
+  card.lastSeen = now;
   card.seen++;
 }
 
@@ -121,10 +187,10 @@ export function shuffle(arr) {
 // File d'une session. Un mot réussi du premier coup sort. Un mot raté revient
 // 3 cartes plus loin, puis encore plus loin, jusqu'à 2 bonnes réponses.
 export class Session {
-  constructor(cards, now = Date.now()) {
+  constructor(cards) {
     this.queue = cards.map((c) => c.id);
     this.state = new Map(
-      cards.map((c) => [c.id, { misses: 0, need: 0, wasDue: isDue(c, now) || !c.seen, shown: 0 }])
+      cards.map((c) => [c.id, { misses: 0, need: 0, shown: 0 }])
     );
     this.passed = []; // réussis du premier coup
     this.missed = []; // ratés au moins une fois (dans l'ordre)
@@ -158,12 +224,12 @@ export class Session {
       if (st.misses === 0) {
         this.passed.push(id);
         this.finished.push(id);
-        return { id, finished: true, firstTry: true, wasDue: st.wasDue };
+        return { id, finished: true, firstTry: true };
       }
       st.need--;
       if (st.need <= 0) {
         this.finished.push(id);
-        return { id, finished: true, firstTry: false, wasDue: st.wasDue };
+        return { id, finished: true, firstTry: false };
       }
       this.insert(id, 6); // une confirmation plus tard
       return { id, finished: false };

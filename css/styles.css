@@ -301,6 +301,7 @@ button { cursor: pointer; }
 .btn.ok:hover { border-color: var(--ok); }
 .btn b { font: 500 13px/1 var(--mono); padding: 3px 6px; border-radius: 5px; background: color-mix(in srgb, currentColor 12%, transparent); }
 .btn.disabled { opacity: 0.45; pointer-events: none; }
+.btn.primary.disabled { opacity: 1; background: var(--sunken); border-color: var(--line); color: var(--ink-3); }
 .btn.danger-text { border-color: transparent; background: none; color: var(--fail); padding-left: 4px; }
 .btn kbd {
   font: 400 11px/1 var(--mono);
@@ -426,6 +427,7 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
   margin-top: 4px;
 }
 .w-meta b { font-weight: 500; color: var(--ink); }
+.w-meta .mem { font-family: var(--mono); color: var(--ink-2); }
 .w-meta .fail { color: var(--fail); font-family: var(--mono); }
 .word.is-fail .w-term { color: var(--fail); }
 

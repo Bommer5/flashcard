@@ -11,7 +11,11 @@ import {
   checkAnswer,
   parseImport,
   startOfDay,
-  MAX_BOX,
+  MAX_LEVEL,
+  level,
+  recall,
+  stability,
+  Rating,
   RECOVERY_SESSIONS,
 } from './srs.js';
 
@@ -87,10 +91,25 @@ function meter(deck) {
   </div>`;
 }
 
-function boxDots(card) {
+function levelDots(card) {
+  const n = level(card);
   let s = '';
-  for (let i = 1; i <= MAX_BOX; i++) s += `<i class="${i <= card.box ? 'on' : ''}"></i>`;
-  return `<span class="dots" title="Niveau ${card.box}/${MAX_BOX}">${s}</span>`;
+  for (let i = 1; i <= MAX_LEVEL; i++) s += `<i class="${i <= n ? 'on' : ''}"></i>`;
+  return `<span class="dots" title="Mémoire stable environ ${days(stability(card))}">${s}</span>`;
+}
+
+const pct = (r) => `${Math.round(r * 100)} %`;
+
+function days(n) {
+  const d = Math.max(Math.round(n), 1);
+  if (d < 31) return `${d} j`;
+  if (d < 365) return `${Math.round(d / 30)} mois`;
+  return `${(d / 365).toFixed(1).replace('.0', '').replace('.', ',')} an`;
+}
+
+function memory(card) {
+  const r = recall(card, Date.now(), store.settings.retention);
+  return r == null ? '' : `<span class="mem" title="Probabilité estimée de t’en souvenir aujourd’hui">${pct(r)}</span>`;
 }
 
 // ——— routeur ———
@@ -260,7 +279,7 @@ function deckView(id) {
               ${
                 !w.seen
                   ? '<span class="tag">nouveau</span>'
-                  : `${boxDots(w)}<span>${isDue(w) ? '<b>à réviser</b>' : when(w.due)}</span>${w.wrong ? `<span class="fail">✕ ${w.wrong}</span>` : ''}`
+                  : `${levelDots(w)}${memory(w)}<span>${isDue(w) ? '<b>à réviser</b>' : when(w.due)}</span>${w.wrong ? `<span class="fail">✕ ${w.wrong}</span>` : ''}`
               }
             </span>
           </button>
@@ -405,18 +424,19 @@ function renderStudy() {
   } else if (fb) document.getElementById('continue')?.focus({ preventScroll: true });
 }
 
-function grade(ok) {
+// hard : juste mais avec une hésitation (accent, article oublié) → FSRS espace un peu moins.
+function grade(ok, hard = false) {
   const st = study;
+  const retention = store.settings.retention;
   const res = st.session.answer(ok);
   const card = st.byId.get(res.id);
-  card.lastSeen = Date.now();
   if (ok) card.right++;
   else card.wrong++;
   store.logAnswer(ok);
-  if (res.finished && res.firstTry) applyResult(card, true, res.wasDue);
+  if (res.finished && res.firstTry) applyResult(card, hard ? Rating.Hard : Rating.Good, Date.now(), retention);
   else if (!ok && st.session.state.get(res.id).misses === 1) {
     // Raté : il entre tout de suite dans la liste des ratés (même si on quitte la session).
-    applyResult(card, false, true);
+    applyResult(card, Rating.Again, Date.now(), retention);
   }
   save();
   nextCard();
@@ -438,7 +458,7 @@ function submitWrite(given) {
   if (study.feedback.ok) {
     const fb = study.feedback;
     setTimeout(() => {
-      if (study && study.feedback === fb) grade(true);
+      if (study && study.feedback === fb) grade(true, !!fb.hint);
     }, r.hint ? 1600 : 700);
   }
 }
@@ -455,7 +475,7 @@ function studyKeys(e) {
     else if (study.revealed && (e.key === '2' || e.key === 'ArrowRight')) grade(true);
   } else if (study.feedback && e.key === 'Enter') {
     e.preventDefault();
-    grade(study.feedback.ok);
+    grade(study.feedback.ok, !!study.feedback.hint);
   }
 }
 
@@ -521,6 +541,19 @@ function settingsView() {
       <span>Mots par session</span>
       <input type="number" name="sessionSize" min="5" max="200" step="5" value="${s.sessionSize}">
     </label>
+    <label class="field">
+      <span>Rétention visée</span>
+      <select name="retention">
+        ${[
+          [0.8, '80 % — moins de révisions'],
+          [0.85, '85 %'],
+          [0.9, '90 % — recommandé'],
+          [0.95, '95 % — beaucoup plus de révisions'],
+        ]
+          .map(([v, l]) => `<option value="${v}" ${v === s.retention ? 'selected' : ''}>${l}</option>`)
+          .join('')}
+      </select>
+    </label>
     <label class="field check">
       <input type="checkbox" name="autoSpeak" ${s.autoSpeak ? 'checked' : ''}>
       <span>Prononcer automatiquement les mots</span>
@@ -531,7 +564,8 @@ function settingsView() {
   <ol class="explain">
     <li><b>Pendant une session</b>, un mot réussi du premier coup est terminé. Un mot raté revient trois cartes plus loin, puis encore plus loin : il faut le réussir deux fois pour qu’il sorte.</li>
     <li><b>Les ratés</b> vont dans leur propre liste, que tu peux réviser à part. Ils en sortent quand tu les réussis du premier coup ${RECOVERY_SESSIONS} sessions de suite.</li>
-    <li><b>Sur le long terme</b>, chaque mot réussi revient de plus en plus tard : 1, 2, 4, 7, 15, 30, 60 puis 120 jours. Au-delà de 15 jours, il est considéré comme acquis. Un raté le renvoie au début.</li>
+    <li><b>Sur le long terme</b>, l’algorithme FSRS calcule pour chaque mot la probabilité que tu t’en souviennes, à partir de tout ton historique avec ce mot. Il le refait passer juste avant que cette probabilité descende sous ta rétention visée. Un mot facile s’espace vite (3 jours, 2 semaines, 2 mois…), un mot difficile revient plus souvent. Un raté revient dès le lendemain.</li>
+    <li><b>Le pourcentage</b> affiché à côté d’un mot est sa mémoire estimée aujourd’hui. Les points montrent la solidité du souvenir ; à partir de 3 semaines de stabilité, le mot est acquis.</li>
   </ol>
 
   <h2 class="h2">Sauvegarde</h2>
@@ -627,7 +661,11 @@ function editCardDialog(deck, card) {
     <label class="field"><span>Note (exemple, contexte…)</span><textarea name="note" rows="2">${esc(card.note)}</textarea></label>
     <p class="hint">${
       card.seen
-        ? `Vu ${plural(card.seen, 'fois', 'fois')} · ${card.right} juste · ${card.wrong} faux · prochaine révision ${when(card.due)}`
+        ? `Vu ${plural(card.seen, 'fois', 'fois')} · ${card.right} juste · ${card.wrong} faux<br>${
+            card.fsrs
+              ? `Mémoire estimée aujourd’hui ${pct(recall(card, Date.now(), store.settings.retention))} · stable environ ${days(stability(card))} · difficulté ${card.fsrs.difficulty.toFixed(1).replace('.', ',')}/10<br>`
+              : ''
+          }Prochaine révision ${when(card.due)}`
         : 'Jamais étudié'
     }</p>
     <menu>
@@ -701,10 +739,10 @@ document.addEventListener('click', (e) => {
     case 'grade':
       return study && grade(el.dataset.ok === '1');
     case 'continue':
-      return study && grade(study.feedback.ok);
+      return study && grade(study.feedback.ok, !!study.feedback.hint);
     case 'override':
       study.feedback.ok = true;
-      return grade(true);
+      return grade(true, true);
     case 'giveup':
       return study && submitWrite('');
     case 'say': {
@@ -748,6 +786,7 @@ document.addEventListener('change', async (e) => {
     store.setSettings({
       sessionSize: Math.min(Math.max(isNaN(n) ? 20 : n, 5), 200),
       autoSpeak: form.autoSpeak.checked,
+      retention: parseFloat(form.retention.value) || 0.9,
     });
     toast('Enregistré');
   }
