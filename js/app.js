@@ -119,6 +119,7 @@ const routes = [
   [/^#\/deck\/([\w]+)$/, deckView],
   [/^#\/study\/([\w]+)\/(learn|failing|all)$/, studyStart],
   [/^#\/settings$/, settingsView],
+  [/^#\/quizlet\/([\w-]+)$/, quizletImport],
 ];
 
 let leaveStudy = null;
@@ -653,6 +654,13 @@ function settingsView() {
     <li><b>Le pourcentage</b> affiché à côté d’un mot est sa mémoire estimée aujourd’hui. Les points montrent la solidité du souvenir ; à partir de 3 semaines de stabilité, le mot est acquis.</li>
   </ol>
 
+  <h2 class="h2">Importer depuis Quizlet</h2>
+  <ol class="explain">
+    <li>Glisse ce bouton dans ta barre de favoris (sur téléphone : copie le lien et crée un favori avec) : <a class="btn small" href="${esc(quizletBookmarklet())}" onclick="event.preventDefault()">→ Carnet</a> <button class="link" data-action="copy-bookmarklet">copier le lien</button></li>
+    <li><a href="https://quizlet.com" target="_blank" rel="noopener">Ouvre Quizlet</a> et va sur la page d’un set.</li>
+    <li>Clique sur le favori « → Carnet » : le set s’ouvre ici, prêt à être importé.</li>
+  </ol>
+
   <h2 class="h2">Sauvegarde</h2>
   <p class="hint">Tes mots sont enregistrés sur cet appareil uniquement. Exporte une sauvegarde pour les transférer.</p>
   <div class="row">
@@ -797,6 +805,59 @@ function importDialog(deck) {
   });
 }
 
+// ——— import Quizlet (favori) ———
+
+// Code exécuté sur la page Quizlet : lit les mots, puis ouvre Carnet avec les données dans le # (jamais envoyées à un serveur).
+function quizletBookmarklet() {
+  const target = location.origin + location.pathname + '#/quizlet/';
+  const code = `(()=>{const P=[],seen=new Set,add=(a,b)=>{a=(a||'').trim();b=(b||'').trim();const k=a+'\\u0000'+b;if(a&&b&&!seen.has(k)){seen.add(k);P.push([a,b])}};
+document.querySelectorAll('.SetPageTerms-term,[data-testid="set-page-term-card"],[aria-label="Term"]').forEach(e=>{const t=e.querySelectorAll('.TermText,[data-testid="set-page-card-side"]');if(t.length>=2)add(t[0].innerText,t[1].innerText)});
+if(!P.length){const w=o=>{if(!o||typeof o!=='object')return;if(typeof o.word==='string'&&typeof o.definition==='string')add(o.word,o.definition);if(Array.isArray(o.cardSides)&&o.cardSides.length>=2){const g=s=>(s.media||[]).map(m=>m.plainText||'').join(' ');add(g(o.cardSides[0]),g(o.cardSides[1]))}for(const k in o)w(o[k])};try{w(JSON.parse(document.getElementById('__NEXT_DATA__').textContent))}catch(e){}}
+if(!P.length){alert('Carnet : aucun mot trouvé. Ouvre la page d’un set Quizlet (pas la page d’accueil) et fais défiler jusqu’en bas.');return}
+const j=JSON.stringify({t:(document.querySelector('h1')||{}).innerText||document.title,c:P});const b=btoa(unescape(encodeURIComponent(j))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+location.href=${JSON.stringify(target)}+b})()`;
+  return 'javascript:' + encodeURIComponent(code.replace(/\n/g, ''));
+}
+
+function quizletImport(payload) {
+  let data;
+  try {
+    const b = payload.replace(/-/g, '+').replace(/_/g, '/');
+    data = JSON.parse(decodeURIComponent(escape(atob(b))));
+  } catch {
+    toast('Lien d’import invalide');
+    return (location.hash = '#/');
+  }
+  const pairs = (data.c || []).filter((p) => Array.isArray(p) && p[0] && p[1]).map(([term, def]) => ({ term: String(term), def: String(def) }));
+  const title = String(data.t || 'Quizlet').replace(/\s*\|\s*Quizlet.*$/i, '').replace(/^Flashcards\s*/i, '').trim() || 'Quizlet';
+  history.replaceState(null, '', '#/');
+  home();
+  const decks = store.decks || [];
+  dialog(
+    `<h2>Importer de Quizlet</h2>
+    <p class="hint">${plural(pairs.length, 'mot trouvé', 'mots trouvés')}${pairs.length ? ` : ${esc(pairs.slice(0, 3).map((p) => p.term).join(', '))}${pairs.length > 3 ? '…' : ''}` : ''}</p>
+    <label class="field"><span>Mettre dans</span><select name="target">
+      <option value="">Nouveau paquet</option>
+      ${decks.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}
+    </select></label>
+    <label class="field"><span>Nom du nouveau paquet</span><input name="name" value="${esc(title)}"></label>
+    <div class="row">
+      <label class="field"><span>Langue des mots</span><select name="langTerm">${langOptions('en-GB')}</select></label>
+      <label class="field"><span>Langue des traductions</span><select name="langDef">${langOptions('fr-FR')}</select></label>
+    </div>
+    <menu><button class="btn" value="cancel" formnovalidate>Annuler</button><button class="btn primary" value="ok" ${pairs.length ? '' : 'disabled'}>Importer</button></menu>`,
+    (_, f) => {
+      const deck = store.deck(f.get('target')) || store.addDeck(f.get('name').trim() || title, f.get('langTerm'), f.get('langDef'));
+      const existing = new Set(deck.cards.map((c) => c.term.toLowerCase()));
+      const fresh = pairs.filter((p) => !existing.has(p.term.toLowerCase()));
+      deck.cards.push(...fresh.map((p) => newCard(p.term, p.def)));
+      save();
+      location.hash = `#/deck/${deck.id}`;
+      toast(`${plural(fresh.length, 'mot ajouté', 'mots ajoutés')}${pairs.length > fresh.length ? ` (${pairs.length - fresh.length} déjà présents)` : ''}`);
+    }
+  );
+}
+
 // ——— événements ———
 
 document.addEventListener('click', (e) => {
@@ -807,6 +868,8 @@ document.addEventListener('click', (e) => {
   switch (a) {
     case 'new-deck':
       return newDeckDialog();
+    case 'copy-bookmarklet':
+      return navigator.clipboard.writeText(quizletBookmarklet()).then(() => toast('Lien copié : colle-le comme adresse d’un nouveau favori'));
     case 'edit-deck':
       return deck && editDeckDialog(deck);
     case 'edit-card':
