@@ -546,6 +546,24 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .hint-inline { color: var(--ink-2); font-size: 14px; margin: 6px 0 0; }
 
 .controls { margin-top: 18px; }
+.override-help { color: var(--ink-3); font-size: 14px; text-align: center; margin: 12px 0 0; }
+.override-help .link { display: block; margin: 6px auto 0; color: var(--ink-2); font-size: 14px; }
+.undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: -10px 0 14px;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: left;
+}
+.undo .icon { width: 16px; height: 16px; }
+.undo:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.summary .undo { margin: 0 0 6px; }
 .grade { display: flex; gap: 10px; }
 .grade > * { flex: 1; }
 .write { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
@@ -616,13 +634,16 @@ dialog::backdrop { background: rgba(24, 23, 21, 0.35); }
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(env(safe-area-inset-bottom) + 24px);
-  transform: translate(-50%, 12px);
+  top: calc(env(safe-area-inset-top) + 14px);
+  width: max-content;
+  max-width: calc(100vw - 40px);
+  text-align: center;
+  transform: translate(-50%, -12px);
   opacity: 0;
   background: var(--ink);
   color: var(--paper);
   padding: 10px 16px;
-  border-radius: 999px;
+  border-radius: 14px;
   font-size: 14px;
   transition: 0.22s;
   z-index: 10;

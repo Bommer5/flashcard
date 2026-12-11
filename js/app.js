@@ -382,9 +382,15 @@ function renderStudy() {
         : `<button class="btn big wide" data-action="reveal"><span>Retourner</span><kbd>espace</kbd></button>`
       : fb
         ? `<div class="grade">
-            ${fb.ok ? '' : `<button class="btn" data-action="override">J’avais bon</button>`}
-            <button class="btn primary big" data-action="continue" id="continue"><span>Continuer</span><kbd>entrée</kbd></button>
-          </div>`
+            ${fb.ok || !fb.given ? '' : `<button class="btn ok big" data-action="override"><span>J’avais bon</span><kbd>J</kbd></button>`}
+            <button class="btn primary big" data-action="continue" id="continue"><span>${fb.ok ? 'Continuer' : 'J’avais faux'}</span><kbd>entrée</kbd></button>
+          </div>
+          ${
+            !fb.ok && fb.given
+              ? `<p class="override-help">Faute de frappe ? « J’avais bon » compte ta réponse comme juste.
+                 <button class="link" data-action="accept-variant">Accepter aussi « ${esc(fb.given.trim())} » pour ce mot</button></p>`
+              : ''
+          }`
         : `<form class="write" data-form="write" autocomplete="off">
             <input name="a" id="answer" lang="${p.aLang}" placeholder="${st.dir === 'term' ? 'Traduction' : 'Mot'}…" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
             <button class="btn primary">Valider</button>
@@ -404,6 +410,11 @@ function renderStudy() {
       <span>${st.kind === 'failing' ? 'Ratés' : st.kind === 'all' ? 'Tout le paquet' : 'Apprendre'}</span>
       ${s.pendingMissed ? `<span class="fail">↻ ${plural(s.pendingMissed, 'mot revient', 'mots reviennent')}</span>` : ''}
     </p>
+    ${
+      st.undo
+        ? `<button class="undo" data-action="undo">${icon('undo')} Corriger ma réponse à « ${esc(st.byId.get(st.undo.id)[st.undo.dir === 'term' ? 'term' : 'def'])} »${st.undo.ok ? '' : ' (comptée fausse)'}</button>`
+        : ''
+    }
 
     <article class="card ${st.dealt === card.id + st.session.answers ? '' : 'deal'} ${mode === 'flip' && !st.revealed ? 'clickable' : ''} ${fb ? (fb.ok ? 'is-ok' : 'is-ko') : ''}" ${mode === 'flip' && !st.revealed ? 'data-action="reveal"' : ''}>
       <div class="card-head">
@@ -428,6 +439,7 @@ function renderStudy() {
 function grade(ok, hard = false) {
   const st = study;
   const retention = store.settings.retention;
+  snapshot(ok);
   const res = st.session.answer(ok);
   const card = st.byId.get(res.id);
   if (ok) card.right++;
@@ -442,6 +454,51 @@ function grade(ok, hard = false) {
   nextCard();
 }
 
+// ——— corriger la dernière réponse ———
+// Avant chaque réponse, on garde une copie de l'état pour pouvoir revenir en arrière.
+
+function snapshot(ok) {
+  const st = study;
+  const s = st.session;
+  const id = st.shownId;
+  st.undo = {
+    ok,
+    id,
+    dir: st.dir,
+    feedback: st.feedback,
+    card: structuredClone(st.byId.get(id)),
+    session: {
+      queue: [...s.queue],
+      state: new Map([...s.state].map(([k, v]) => [k, { ...v }])),
+      passed: [...s.passed],
+      missed: [...s.missed],
+      finished: [...s.finished],
+      answers: s.answers,
+    },
+  };
+}
+
+function undo() {
+  const st = study;
+  const u = st?.undo;
+  if (!u) return;
+  const card = st.byId.get(u.id);
+  for (const k of Object.keys(card)) delete card[k];
+  Object.assign(card, u.card);
+  Object.assign(st.session, u.session);
+  store.unlogAnswer(u.ok);
+  save();
+  st.undo = null;
+  st.summary = false;
+  st.shownId = u.id;
+  st.dir = u.dir;
+  st.revealed = true;
+  // En mode écrit, on revient sur l'écran de correction de ce mot.
+  st.feedback = u.feedback && { ...u.feedback };
+  renderStudy();
+  toast('Réponse annulée : choisis à nouveau');
+}
+
 function submitWrite(given) {
   const p = promptAnswer();
   const r = checkAnswer(given, p.a);
@@ -451,7 +508,7 @@ function submitWrite(given) {
     study.feedback = {
       ok: false,
       given,
-      hint: r.verdict === 'close' ? 'Presque ! Une petite faute. Si c’était une faute de frappe, clique sur « J’avais bon ».' : '',
+      hint: r.verdict === 'close' ? 'Presque ! Une seule petite différence.' : '',
     };
   }
   renderStudy();
@@ -463,10 +520,37 @@ function submitWrite(given) {
   }
 }
 
+// « J'avais bon » : faute de frappe, la réponse compte comme juste.
+function overrideRight() {
+  study.feedback.ok = true;
+  grade(true);
+}
+
+// Ajoute la réponse tapée aux réponses acceptées du mot (synonyme), puis compte juste.
+function acceptVariant() {
+  const card = study.byId.get(study.shownId);
+  const field = study.dir === 'term' ? 'def' : 'term';
+  const given = study.feedback.given.trim();
+  if (given) card[field] = `${card[field]} / ${given}`;
+  toast(`« ${given} » sera acceptée la prochaine fois`);
+  overrideRight();
+}
+
 function studyKeys(e) {
-  if (!study || study.summary) return;
+  if (!study) return;
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && e.target.tagName !== 'INPUT') {
+    e.preventDefault();
+    return undo();
+  }
+  if (study.summary) return;
   const mode = store.settings.mode;
-  if (['INPUT', 'TEXTAREA', 'BUTTON', 'SELECT'].includes(e.target.tagName) || e.metaKey || e.ctrlKey) return;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  // Entrée et espace sur un bouton : on laisse le bouton faire son travail.
+  if (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
+  if (mode === 'write' && study.feedback && !study.feedback.ok && study.feedback.given && e.key.toLowerCase() === 'j') {
+    e.preventDefault();
+    return overrideRight();
+  }
   if (mode === 'flip') {
     if (!study.revealed && (e.key === ' ' || e.key === 'Enter')) {
       e.preventDefault();
@@ -504,6 +588,7 @@ function renderSummary() {
       <a class="icon-btn" href="#/deck/${st.deck.id}" aria-label="Retour">${icon('close')}</a>
     </header>
     <p class="eyebrow">Session terminée</p>
+    ${st.undo ? `<button class="undo" data-action="undo">${icon('undo')} Corriger ma dernière réponse</button>` : ''}
     <h1 class="title big">${score}<span>%</span> du premier coup</h1>
     <p class="lede">${plural(s.total, 'mot', 'mots')}, ${plural(s.answers, 'réponse', 'réponses')}. Les mots réussis reviendront plus tard, de plus en plus espacés ; les ratés reviennent dès demain.</p>
 
@@ -741,8 +826,11 @@ document.addEventListener('click', (e) => {
     case 'continue':
       return study && grade(study.feedback.ok, !!study.feedback.hint);
     case 'override':
-      study.feedback.ok = true;
-      return grade(true, true);
+      return study && overrideRight();
+    case 'accept-variant':
+      return study && acceptVariant();
+    case 'undo':
+      return study && undo();
     case 'giveup':
       return study && submitWrite('');
     case 'say': {

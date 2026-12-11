@@ -91,6 +91,13 @@ export const store = {
     h.n++;
     if (correct) h.ok++;
   },
+  unlogAnswer(correct) {
+    const h = data.history[dayKey()];
+    if (!h) return;
+    h.n = Math.max(h.n - 1, 0);
+    if (correct) h.ok = Math.max(h.ok - 1, 0);
+    if (!h.n) delete data.history[dayKey()];
+  },
   setSettings(patch) {
     Object.assign(data.settings, patch);
     save();

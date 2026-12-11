@@ -14,7 +14,9 @@ Application web installable (PWA) pour apprendre du vocabulaire sur le long term
 
 ## Fonctions
 
-- Deux modes : **retourner** la carte (Raté / Je savais) ou **écrire** la réponse. Le mode écrit accepte les fautes d'accents ou d'article, propose « J'avais bon » pour une faute de frappe, et accepte plusieurs réponses séparées par `/`, `,` ou `;`.
+- Deux modes : **retourner** la carte (Raté / Je savais) ou **écrire** la réponse. Le mode écrit accepte les fautes d'accents ou d'article, et plusieurs réponses séparées par `/`, `,` ou `;`.
+- **Tu as le dernier mot** : après une réponse écrite comptée fausse, « J'avais bon » (touche J) la compte comme juste, si c'était une faute de frappe. « Accepter aussi … pour ce mot » ajoute ta réponse aux réponses acceptées, si c'est un synonyme.
+- **Corriger ma réponse** (ou Ctrl/Cmd+Z) annule la dernière réponse, dans les deux modes, par exemple après un mauvais bouton. Elle est retirée de l'historique et de FSRS, et tu peux répondre à nouveau.
 - Sens : mot → traduction, traduction → mot, ou mélangé.
 - Prononciation (synthèse vocale du navigateur), raccourcis clavier (espace, 1, 2, entrée).
 - Import d'une liste copiée depuis Quizlet (tabulation), Excel ou texte (`mot - traduction`).
